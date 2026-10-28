@@ -103,7 +103,8 @@ def inference(cfg: DictConfig) -> None:
                 if target <= 0:
                     raise ValueError("generate.duration_seconds must be positive")
                 is_horizonkv = "HorizonKVPipeline" in str(cfg.engine.pipeline.get("class", ""))
-                first = 3 if is_horizonkv else 0
+                already_cropped = getattr(outputs, "metadata", {}).get("initial_pixel_crop", 0)
+                first = 3 if is_horizonkv and not already_cropped else 0
                 outputs.frames = [frames[first : first + target] for frames in outputs.frames]
             if save_output and prefix is not None:
                 engine.save(outputs, name_prefix=prefix)

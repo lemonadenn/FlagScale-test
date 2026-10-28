@@ -3,7 +3,7 @@
 #
 # Original Krea GenerationSession: 5 denoising steps, 6 recomputed context
 # latents, 3 new latents, no fixed first-frame sink; streaming FP16 VAE.
-# Total KV is 9 latent frames. KREA_CONTEXT_FRAMES=3 restores upstream defaults.
+# Total KV is 9 latent frames.
 engine:
   model: ${experiment.model}
   loader: diffusers
@@ -12,7 +12,7 @@ engine:
     from_pretrained:
       checkpoint: ${oc.env:KREA_CHECKPOINT,./models/horizonkv/checkpoints/krea/krea-realtime-video-14b.safetensors}
       torch_dtype: bfloat16
-      context_latent_frames: ${oc.decode:${oc.env:KREA_CONTEXT_FRAMES,6}}
+      context_latent_frames: 6
   device: cuda
   results_path: ${oc.env:FLAGSCALE_BENCHMARK_OUTPUT,./benchmarks/ar_diffusion_baseline/results}
   output_format: video

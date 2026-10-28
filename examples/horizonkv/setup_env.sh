@@ -31,7 +31,7 @@ PY
   hydra-core==1.3.2 omegaconf==2.3.0 'typer>=0.9.0' aiohttp \
   numpy==1.24.4 tqdm torchvision==0.20.1 triton==3.1.0 \
   diffusers==0.31.0 transformers==4.49.0 einops==0.8.2 ftfy==6.3.1 regex \
-  imageio==2.37.3 imageio-ffmpeg==0.6.0 Pillow packaging ninja psutil \
+  imageio==2.37.3 imageio-ffmpeg==0.6.0 av==13.1.0 Pillow packaging ninja psutil \
   accelerate==1.13.0 safetensors==0.7.0 huggingface-hub==0.36.2
 "$PYTHON_BIN" -c 'import torch; assert torch.version.cuda == "12.4", "Install the cu124 torch wheel"'
 # Build extensions only after torch and build dependencies have been installed.

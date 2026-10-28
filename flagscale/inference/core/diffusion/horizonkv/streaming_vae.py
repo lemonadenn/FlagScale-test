@@ -1,10 +1,39 @@
 # Adapted from Krea realtime-video; see NOTICE and licenses/CC-BY-NC-SA-4.0.md.
 from typing import List
+from pathlib import Path
 from einops import rearrange
 import torch
 import torch.nn as nn
 
 from .wan.baseline_vae import AttentionBlock, CausalConv3d, RMS_norm, ResidualBlock, Upsample
+
+
+def load_streaming_decoder(assets):
+    """Shared FP16 decoder, weights and normalization for both Krea pipelines."""
+    path = Path(assets) / "wan_models/Wan2.1-T2V-1.3B/Wan2.1_VAE.pth"
+    decoder = VAEDecoderWrapper()
+    state = torch.load(path, map_location="cpu", weights_only=True)
+    state = {k: v for k, v in state.items() if "decoder." in k or "conv2" in k}
+    keys = decoder.load_state_dict(state, strict=False)
+    if set(keys.missing_keys) != {"mean", "std"} or keys.unexpected_keys:
+        raise ValueError(f"Streaming VAE checkpoint mismatch: {keys}")
+    return decoder.eval().requires_grad_(False).to(device="cuda", dtype=torch.float16)
+
+
+class BlockStreamingVAE(nn.Module):
+    """Adapt the shared decoder to HorizonKV; feature caches belong to one request."""
+
+    def __init__(self, assets):
+        super().__init__()
+        self.decoder = load_streaming_decoder(assets)
+        self.clear_cache()
+
+    def clear_cache(self):
+        self.feat_cache = [None] * 55
+
+    def decode_block(self, latents):
+        pixels, self.feat_cache = self.decoder(latents.half(), *self.feat_cache)
+        return pixels.mul_(0.5).add_(0.5).clamp_(0, 1)
 
 class Resample(nn.Module):
 

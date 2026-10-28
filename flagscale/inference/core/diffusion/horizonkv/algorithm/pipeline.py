@@ -122,6 +122,11 @@ class CausalInferencePipeline(torch.nn.Module):
             diffusion_wall_start = time.perf_counter()
             diffusion_start.record()
         current_num_frames = self.num_frame_per_block
+        streaming = decode and hasattr(self.vae, "decode_block")
+        pixel_blocks = []
+        streaming_vae_ms = 0.0
+        if streaming:
+            self.vae.clear_cache()
         for _ in range(num_blocks):
             noisy_input = noise[:, current_start_frame : current_start_frame + current_num_frames]
             for index, current_timestep in enumerate(self.denoising_step_list):
@@ -162,13 +167,26 @@ class CausalInferencePipeline(torch.nn.Module):
                 kv_cache_update=True,
             )
             current_start_frame += current_num_frames
+            if streaming:
+                if profile:
+                    torch.cuda.synchronize()
+                    vae_start = time.perf_counter()
+                pixels = self.vae.decode_block(denoised_pred)
+                if profile:
+                    torch.cuda.synchronize()
+                    streaming_vae_ms += (time.perf_counter() - vae_start) * 1000
+                # Keep long video output on the host, as the baseline does.
+                pixel_blocks.append(pixels.cpu())
         if profile:
             diffusion_end.record()
             torch.cuda.synchronize()
             diffusion_wall_time = (time.perf_counter() - diffusion_wall_start) * 1000.0
             diffusion_cuda_time = diffusion_start.elapsed_time(diffusion_end)
         vae_time = 0.0
-        if decode:
+        if streaming:
+            video = torch.cat(pixel_blocks, dim=1)
+            vae_time = streaming_vae_ms
+        elif decode:
             if profile:
                 torch.cuda.synchronize()
                 vae_wall_start = time.perf_counter()
@@ -188,6 +206,7 @@ class CausalInferencePipeline(torch.nn.Module):
                 "initialization_cuda_ms": float(init_cuda_time),
                 "diffusion_ms": float(diffusion_wall_time),
                 "diffusion_cuda_ms": float(diffusion_cuda_time),
+                "diffusion_includes_streaming_vae": bool(streaming),
                 "vae_ms": float(vae_time),
                 "num_latent_frames": int(num_output_frames),
                 "latent_height": int(height),

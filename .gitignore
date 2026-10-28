@@ -37,6 +37,11 @@ CLAUDE.md
 /benchmarks/
 
 /examples/horizonkv/tests/benchmarks
+# Generated HorizonKV test evidence, videos and sampled frames stay local.
+/examples/horizonkv/tests/correctness_evidence/
+/examples/horizonkv/tests/latency_evidence/
+/examples/horizonkv/tests/**/*.mp4
+/examples/horizonkv/tests/**/*.png
 /examples/horizonkv/tests/run_service_throughput.sh
 
 
@@ -50,3 +55,4 @@ tests/unit_tests/test_vbenchlong_suite.py
 
 # Local HorizonKV migration verification (not part of the upstream example).
 /tests/unit_tests/transformations/diffusion/test_horizonkv_integration.py
+examples/horizonkv/tests/horizonkv_test.docx

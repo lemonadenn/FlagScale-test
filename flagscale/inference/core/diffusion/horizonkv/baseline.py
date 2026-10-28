@@ -6,13 +6,12 @@ Model and session sources are bundled here; see NOTICE.
 """
 
 import hashlib
-from types import SimpleNamespace
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 
 import torch
 from torch import nn
-
 
 __all__ = ["ARDiffusionOutput", "ARDiffusionRuntime", "ARDiffusionPipeline"]
 
@@ -48,11 +47,7 @@ class ARDiffusionRuntime:
         ]
         files += sorted((root / "wan").glob("*.py"))
         return dict(
-            sampling_profile=(
-                "krea-default-session-five-step-v1"
-                if self.context_latent_frames == 3
-                else f"krea-session-context{self.context_latent_frames}-five-step-v1"
-            ),
+            sampling_profile=f"krea-session-context{self.context_latent_frames}-five-step-v1",
             implementation="flagscale-local-causal-inference",
             source_sha256={
                 str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest() for p in files
@@ -67,7 +62,9 @@ class ARDiffusionRuntime:
             keep_first_frame=False,
             historical_recomputation=True,
             vae_dtype="float16",
+            vae_decode_path="shared_fp16_streaming",
             upstream_initial_pixel_crop=3,
+            initial_pixel_crop=3,
             compatibility=[
                 "strict local meta weight loading",
                 "pth T5 weights",
@@ -82,10 +79,10 @@ class ARDiffusionRuntime:
 
 def load_local_transformer(checkpoint):
     """Construct the original upstream class without first loading teacher weights."""
-    from .wan.scheduler import FlowMatchScheduler
     from .wan.backbone import DenseWanDiffusionWrapper as WanDiffusionWrapper
     from .wan.baseline_causal_model import CausalWanModel
     from .wan.loading import load_krea_model
+    from .wan.scheduler import FlowMatchScheduler
 
     model = load_krea_model(
         checkpoint,
@@ -109,6 +106,7 @@ def load_local_transformer(checkpoint):
 
 def load_local_text_encoder(assets):
     from accelerate import init_empty_weights
+
     from .wan.backbone import WanTextEncoder
     from .wan.t5 import umt5_xxl
     from .wan.tokenizers import HuggingfaceTokenizer
@@ -135,20 +133,13 @@ def load_local_text_encoder(assets):
 
 def load_local_streaming_vae(assets):
     """Preserve the original FP16 block-3 decoder and boundary encoder."""
-    from .streaming_vae import VAEEncoderWrapper, VAEDecoderWrapper
+    from .streaming_vae import VAEEncoderWrapper, load_streaming_decoder
     from .wan.baseline_vae import WanVAE
 
     path = assets / "wan_models/Wan2.1-T2V-1.3B/Wan2.1_VAE.pth"
     vae = WanVAE(vae_pth=str(path), dtype=torch.float16)
     encoder = VAEEncoderWrapper(vae)
-    decoder = VAEDecoderWrapper()
-    state = torch.load(path, map_location="cpu", weights_only=True)
-    decoder_state = {
-        key: value for key, value in state.items() if "decoder." in key or "conv2" in key
-    }
-    keys = decoder.load_state_dict(decoder_state, strict=False)
-    if set(keys.missing_keys) != {"mean", "std"} or keys.unexpected_keys:
-        raise ValueError(f"Streaming VAE checkpoint mismatch: {keys}")
+    decoder = load_streaming_decoder(assets)
     encoder.eval().to(dtype=torch.float16).requires_grad_(False).to(torch.cuda.current_device())
     decoder.eval().to(dtype=torch.float16).requires_grad_(False).to(torch.cuda.current_device())
     return encoder, decoder

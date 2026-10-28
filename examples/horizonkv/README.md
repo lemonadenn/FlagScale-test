@@ -38,5 +38,23 @@ Run HorizonKV from the FlagScale root:
 To compare HorizonKV with the AR+Diffusion baseline:
 
 ```bash
-DURATION_SECONDS=30 bash examples/horizonkv/tests/run_efficiency_comparison.sh
+RUN_ID=xl0001 bash examples/horizonkv/tests/run_efficiency_comparison.sh
 ```
+
+This runs the HZK_XL0001 HTTP client test: concurrency one, 10-second videos,
+three measured requests per case and three rounds. First-frame latency means the
+complete MP4 is received, saved and available for the user to open; it uses the
+same completion event as end-to-end latency. The client checks MP4 metadata
+without decoding or extracting frames. Both Krea pipelines use
+the same FP16 streaming VAE decoder; the baseline uses six history latent frames.
+See [the test instructions](tests/README.md) for a separate client and all three test cases.
+
+For the third-party HZK_GN0001 correctness case, start either pipeline as an
+independent HTTP service, or collect both sets of videos, logs and sampled frames:
+
+```bash
+RUN_ID=gn0001 bash examples/horizonkv/tests/run_correctness.sh
+```
+
+See [the test instructions](tests/README.md) for separate service
+commands, log locations and the differences between the two implementations.

@@ -134,7 +134,7 @@ class GenerateParams:
     height: int = 480
     seed: int = 42
     keep_first_frame: bool = False
-    kv_cache_num_frames: int = 3
+    kv_cache_num_frames: int = 6
     num_blocks: int = 9
     num_denoising_steps: int = 5
     timestep_shift: float = 5.0

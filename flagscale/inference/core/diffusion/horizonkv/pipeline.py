@@ -139,10 +139,18 @@ class HorizonKVPipeline(nn.Module):
                             long_video_gen=plan["long_video_gen"],
                         )
                     )
+                from .streaming_vae import BlockStreamingVAE
+
+                streaming_vae = (
+                    BlockStreamingVAE(pretrained_model_name_or_path)
+                    if model_variant == "krea-14b"
+                    else None
+                )
                 native = SizedCausalInferencePipeline(
                     args,
                     device=torch.device("cuda"),
                     generator=generator,
+                    vae=nn.Identity() if streaming_vae is not None else None,
                 )
                 if model_variant == "self-forcing-1.3b":
                     state = torch.load(plan["checkpoint"], map_location="cpu", weights_only=True)
@@ -156,6 +164,9 @@ class HorizonKVPipeline(nn.Module):
                     }
                     native.generator.load_state_dict(weights, strict=True)
                 native.eval().requires_grad_(False).to(dtype=torch_dtype)
+                if streaming_vae is not None:
+                    # Do not round FP16 decoder weights through BF16 with the DiT.
+                    native.vae = streaming_vae
                 return cls(native, runtime)
         except BaseException:
             runtime.close()
@@ -194,7 +205,8 @@ class HorizonKVPipeline(nn.Module):
             reset_kv_cache_state(cache)
         for cache in self.native_pipeline.crossattn_cache or []:
             cache["is_init"] = False
-        self.native_pipeline.vae.model.clear_cache()
+        vae = self.native_pipeline.vae
+        (vae if hasattr(vae, "decode_block") else vae.model).clear_cache()
 
     def to(self, *args, **kwargs):
         if self.native_pipeline.kv_cache1 is not None:
@@ -247,6 +259,7 @@ class HorizonKVPipeline(nn.Module):
                 dtype=torch.bfloat16,
             )
             is_krea = self.runtime.plan["model_variant"] == "krea-14b"
+
             try:
                 video, latents = self.native_pipeline.inference(
                     noise=noise,
@@ -260,7 +273,7 @@ class HorizonKVPipeline(nn.Module):
                 metadata.update(
                     seed=rng.initial_seed(),
                     latent_frames=latent_frames,
-                    pixel_frames=4 * latent_frames - 3,
+                    pixel_frames=4 * latent_frames - (6 if is_krea else 3),
                     fps=24 if is_krea else 16,
                     model_variant=self.runtime.plan["model_variant"],
                     model_geometry=self.runtime.plan["model_geometry"],
@@ -284,8 +297,12 @@ class HorizonKVPipeline(nn.Module):
                     ),
                     text_encoder_offload=False,
                     release_kv_before_decode=False,
-                    vae_decode_path="native",
+                    vae_decode_path="shared_fp16_streaming" if is_krea else "native",
+                    vae_dtype="float16" if is_krea else "bfloat16",
+                    initial_pixel_crop=3 if is_krea else 0,
                 )
+                if video is not None and is_krea:
+                    video = video[:, 3:]
                 frames = (
                     []
                     if video is None
