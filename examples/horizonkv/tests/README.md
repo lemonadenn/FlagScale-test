@@ -251,6 +251,76 @@ REQUESTS=32 ROUNDS=3 RUN_ID=xl0002 \
 KV 元数据、请求提交/完成时间、HTTP 状态、MP4、解码检查、req/min、frames/s、
 P50/P90、每轮 `comparison.json` 及最终 `aggregate.json`。
 
+## 固定 prompt / seed 的生成质量采样
+
+质量采样复用上述两套 pipeline 和共享权重，固定 5 个英文 prompt、3 个 seed
+（`42`、`123`、`2026`），每套 pipeline 生成 15 个视频，共 30 个。
+每条视频为 **10 秒、832×480、24 fps、240 帧**，不抽帧、不生成预览图。
+
+| Prompt ID | 场景 | 主要观察内容 |
+| --- | --- | --- |
+| `p01_fox_meadow` | 狐狸在草地行走 | 毛发、主体外观和运动连续性 |
+| `p02_person_walking` | 人物行走并转头 | 人脸、肢体、衣着一致性 |
+| `p03_city_camera` | 雨夜街道向前运镜 | 空间结构、透视和运镜稳定性 |
+| `p04_water_pouring` | 向玻璃杯倒水 | 手部、流体、透明材质和物体交互 |
+| `p05_dogs_playing` | 两只不同毛色的狗追逐 | 多主体运动、遮挡和身份一致性 |
+
+完整 prompt 固定在 `quality_sampling.py` 中，并写入输出的 `manifest.json`。
+脚本不更改模型采样配置，按 pipeline → prompt → seed 的固定顺序执行，
+不额外发送预热请求，不把本任务耗时用作性能测试结果。
+相同 seed 用于配对比较，不代表两套算法的初始噪声逐元素相同。
+
+### 本机一键采样
+
+```bash
+RUN_ID=quality_5x3 HORIZONKV_GPU=0 \
+  bash examples/horizonkv/tests/run_quality_sampling.sh
+```
+
+脚本先在指定单卡上启动 baseline，完成 15 个视频后释放服务，再启动 HorizonKV
+完成相同的 15 个请求。使用 `PYTHON_BIN`、`HORIZONKV_ENV`、`HORIZONKV_ASSETS`、
+`KREA_CHECKPOINT` 设置环境和权重，与其他测试入口一致。`PORT` 默认 18600。
+完整采样耗时较长；只生成采样计划和对比页面、不加载模型时使用：
+
+```bash
+DRY_RUN=1 RUN_ID=quality_plan \
+  bash examples/horizonkv/tests/run_quality_sampling.sh
+```
+
+输出目录默认 `benchmarks/quality_sampling/<RUN_ID>/`，也可通过 `OUTPUT_ROOT` 指定。
+已有目录会被拒绝；请求失败立即停止，保留已完成视频、失败信息和服务日志，
+不自动重试或覆盖。重新运行时更换 `RUN_ID`。
+
+### 连接已有服务
+
+服务端通过 `run_pipeline_service.sh <case> --performance` 启动，每套服务固定
+10 秒输出；两套服务需要分别使用不同端口或不同机器。客户端可在互联机器执行：
+
+```bash
+python examples/horizonkv/tests/quality_sampling.py client \
+  --baseline-url http://BASELINE_SERVER:18600 \
+  --horizonkv-url http://HORIZONKV_SERVER:18601 \
+  --output benchmarks/quality_sampling/remote_5x3
+```
+
+跨机器访问时服务端需设置 `HOST=0.0.0.0`，并保证端口可达。
+客户端需要 Python 和 PyAV（`av==13.1.0`），不需要 GPU 或模型权重。
+
+### 可视化查看
+
+采样完成后直接用浏览器打开输出目录中的 `index.html`。页面按 prompt 和 seed
+排列 15 组对比，每组左侧 baseline、右侧 HorizonKV，支持从头播放两边及暂停两边。
+浏览器播放不保证逐帧同步，可使用各视频控件单独查看。
+打开页面时需保留两套 pipeline 的子目录及视频相对位置。
+
+- `ar_diffusion_baseline/`、`horizonkv/`：各 15 个 MP4，例如 `p01_fox_meadow_seed42.mp4`。
+- `manifest.json`：完整 prompt、seed、输出规格、逐视频状态与失败原因。
+- `visual_review.csv`：15 组配对的人工评审表，可填写偏好、语义匹配、时序一致性、运动与伪影。
+- 本机一键模式还保留服务配置、运行时元数据、日志及服务退出码。
+
+视频下载后只检查 MP4 头部规格，不执行逐帧质量判定。生成质量由人工观看评审，
+本脚本不计算 VBench 分数。默认输出位于已忽略的 `benchmarks/`，不加入 Git。
+
 ## 验收条件、历史记录与 Git 管理
 
 脚本保留 `formal_acceptance=false`。自动阈值通过不代表完成正式验收：还需确认
