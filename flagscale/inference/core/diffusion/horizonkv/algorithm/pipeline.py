@@ -82,6 +82,7 @@ class CausalInferencePipeline(torch.nn.Module):
         return_latents: bool = False,
         profile: bool = False,
         decode: bool = True,
+        chunk_callback=None,
     ) -> torch.Tensor:
         batch_size, num_output_frames, num_channels, height, width = noise.shape
         self.last_profile = None
@@ -128,6 +129,7 @@ class CausalInferencePipeline(torch.nn.Module):
         if streaming:
             self.vae.clear_cache()
         for _ in range(num_blocks):
+            block_index = current_start_frame // current_num_frames
             noisy_input = noise[:, current_start_frame : current_start_frame + current_num_frames]
             for index, current_timestep in enumerate(self.denoising_step_list):
                 timestep = (
@@ -156,6 +158,8 @@ class CausalInferencePipeline(torch.nn.Module):
                         ),
                     ).unflatten(0, denoised_pred.shape[:2])
             output[:, current_start_frame : current_start_frame + current_num_frames] = denoised_pred
+            if chunk_callback is not None:
+                chunk_callback("denoised", block_index, denoised_pred)
             context_timestep = torch.ones_like(timestep) * self.args.context_noise
             self.generator(
                 noisy_image_or_video=denoised_pred,

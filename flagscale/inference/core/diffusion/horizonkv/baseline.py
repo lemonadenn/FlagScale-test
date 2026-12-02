@@ -210,6 +210,7 @@ class ARDiffusionPipeline(nn.Module):
         return_dict=True,
         output_type="np",
         return_latents=False,
+        chunk_callback=None,
         **kwargs,
     ):
         if isinstance(prompt, (list, tuple)) and len(prompt) == 1:
@@ -247,7 +248,12 @@ class ARDiffusionPipeline(nn.Module):
                 )
 
         with torch.cuda.device(self.device):
-            session = GenerationSession(params, models=self.models, frame_callback=collect)
+            session = GenerationSession(
+                params,
+                models=self.models,
+                frame_callback=collect,
+                chunk_callback=chunk_callback,
+            )
             try:
                 for _ in range(params.num_blocks):
                     session.generate_block_internal(self.models)

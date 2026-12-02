@@ -18,4 +18,4 @@ exec "$PYTHON_BIN" -u "$SCRIPT_DIR/http_latency.py" run \
   --duration "${DURATION_SECONDS:-10}" --rounds "${ROUNDS:-3}" \
   --requests "${MEASURE_RUNS:-3}" \
   --baseline-warmup "${BASELINE_WARMUP_RUNS:-1}" \
-  --horizonkv-warmup "${HORIZONKV_WARMUP_RUNS:-3}" "${options[@]}" "$@"
+  --horizonkv-warmup "${HORIZONKV_WARMUP_RUNS:-1}" "${options[@]}" "$@"

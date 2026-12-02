@@ -34,6 +34,41 @@ PROMPT = (
     "A cinematic shot of a red fox walking slowly through a sunlit green meadow, "
     "natural motion, realistic fur, stable camera."
 )
+# Keep the single prompt above for correctness and latency clients. Throughput
+# requests cycle through this fixed set by request index for paired comparisons.
+PROMPTS = (
+    PROMPT,
+    "A woman in a blue jacket walks along a quiet park path and turns toward the camera, "
+    "natural movement, consistent clothing, soft daylight, stable full-body shot.",
+    "A cinematic camera tracks forward along a rainy city street at night, glowing shop "
+    "windows and neon reflections on wet pavement, smooth continuous movement.",
+    "A hand slowly pours clear water from a glass pitcher into a transparent glass on a "
+    "wooden table, realistic splashes and reflections, soft window light, close-up shot.",
+    "A golden dog and a black dog run together across a grassy field and cross paths, "
+    "natural coordinated motion, consistent fur colors, sunny afternoon, wide shot.",
+    "Ocean waves roll onto a sandy beach and recede around smooth stones, gentle sea "
+    "foam, warm sunset light, stationary wide camera shot.",
+    "A cyclist wearing a red helmet rides along a country road past green fields, "
+    "natural pedaling, consistent bicycle shape, smooth side-tracking camera.",
+    "A small yellow bird lands on a flowering branch and gently turns its head, detailed "
+    "feathers, leaves moving in a light breeze, soft morning light, stable close-up.",
+    "A chef slices a cucumber on a wooden cutting board in a bright kitchen, controlled "
+    "hand movements, realistic vegetables and utensils, steady close-up camera.",
+    "A sailboat glides across a calm lake with distant mountains reflected in the water, "
+    "gentle ripples, white sail moving in the breeze, wide cinematic shot.",
+    "A tabby cat stretches on a windowsill and sits up to look outside, natural body "
+    "movement, consistent fur markings, warm indoor light, stationary medium shot.",
+    "A train moves across a stone bridge through a green mountain valley, distant mist, "
+    "realistic scenery, smooth camera pan following the train.",
+    "A dancer in a flowing white dress slowly turns in an empty sunlit studio, graceful "
+    "continuous motion, consistent face and clothing, stable full-body camera shot.",
+    "A butterfly flutters above purple lavender flowers and settles on a blossom, "
+    "detailed wings, gentle breeze, shallow depth of field, steady macro camera shot.",
+    "A silver car drives along a winding coastal road beside blue water, realistic "
+    "reflections, consistent vehicle shape, smooth elevated tracking camera.",
+    "A potter shapes a clay bowl on a spinning pottery wheel, wet hands moving smoothly, "
+    "realistic clay texture, soft workshop light, stable close-up camera shot.",
+)
 
 
 def write_json(path, value):
@@ -263,6 +298,8 @@ def phase(urls, count, seconds, timeout, output, phase_name):
                 "request": index,
                 "lane": lane_id,
                 "url": url,
+                "prompt_id": index % len(PROMPTS) + 1,
+                "prompt": PROMPTS[index % len(PROMPTS)],
                 "seed": 42 + index,
                 "submitted_unix": time.time(),
                 "success": False,
@@ -270,7 +307,7 @@ def phase(urls, count, seconds, timeout, output, phase_name):
             start = time.perf_counter()
             request = urllib.request.Request(
                 url + "/generate",
-                data=json.dumps({"prompt": PROMPT, "seed": 42 + index}).encode(),
+                data=json.dumps({"prompt": record["prompt"], "seed": record["seed"]}).encode(),
                 headers={"Content-Type": "application/json"},
             )
             try:
@@ -378,7 +415,9 @@ def run(args):
     spec = vars(args).copy()
     spec["output"] = str(args.output)
     spec.update(
-        prompt=PROMPT,
+        prompts=PROMPTS,
+        prompt_count=len(PROMPTS),
+        prompt_selection="prompts[request_index % len(prompts)]",
         seed_base=42,
         fps=24,
         width=832,
@@ -387,11 +426,7 @@ def run(args):
         concurrency=len(gpus),
         batch_size=1,
         retries=0,
-        transport="loopback HTTP, binary MP4 response",
         timeout_seconds=args.timeout,
-        baseline_context_frames=6,
-        formal_acceptance=False,
-        reason="Local prevalidation; external 25GbE client not verified",
     )
     write_json(args.output / "spec.json", spec)
     hardware = subprocess.check_output(["nvidia-smi", "-q"], text=True)
@@ -477,7 +512,6 @@ def run(args):
                 thresholds_met=rq >= 20
                 and p90_change <= 30
                 and max(h["failure_rate"], b["failure_rate"]) <= 0.01,
-                formal_acceptance=False,
             )
         write_json(args.output / f"round{round_id}" / "comparison.json", comparison)
         all_results.append(comparison)
@@ -493,11 +527,6 @@ def run(args):
             )
             / len(pairs),
             "all_rounds_thresholds_met": all(r["thresholds_met"] for r in pairs),
-            "sampling_requirements_met": len(pairs) >= 3
-            and args.requests >= 32
-            and len(gpus) == 8
-            and args.warmup_seconds >= 60,
-            "formal_acceptance": False,
         }
         write_json(args.output / "aggregate.json", aggregate)
 

@@ -56,3 +56,11 @@ tests/unit_tests/test_vbenchlong_suite.py
 # Local HorizonKV migration verification (not part of the upstream example).
 /tests/unit_tests/transformations/diffusion/test_horizonkv_integration.py
 examples/horizonkv/tests/horizonkv_test.docx
+
+examples/horizonkv/tests/baseline_vae_probe.py
+examples/horizonkv/tests/direct_60s.py
+examples/horizonkv/tests/horizonkv_overlap_probe.py
+examples/horizonkv/tests/run_ttfc_comparison.sh
+examples/horizonkv/tests/summarize_direct_60s.py
+examples/horizonkv/tests/ttfc.py
+tests/unit_tests/test_horizonkv_http_throughput.py

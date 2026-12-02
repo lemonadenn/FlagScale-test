@@ -227,6 +227,7 @@ class HorizonKVPipeline(nn.Module):
         output_type="np",
         profile=True,
         return_latents=False,
+        chunk_callback=None,
     ):
         if isinstance(prompt, list | tuple):
             if len(prompt) != 1:
@@ -267,6 +268,7 @@ class HorizonKVPipeline(nn.Module):
                     return_latents=True,
                     decode=output_type != "latent",
                     profile=profile,
+                    chunk_callback=chunk_callback,
                 )
                 metadata = dict(self.native_pipeline.last_profile or {})
                 first_cache = self.native_pipeline.kv_cache1[0]

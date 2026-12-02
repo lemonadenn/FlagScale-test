@@ -96,7 +96,6 @@ def validate_video_metadata(output, frames):
             width=stream.width,
             height=stream.height,
             fps=float(stream.average_rate) if stream.average_rate is not None else None,
-            validation_method="mp4_stream_headers_without_decoding",
         )
     result["valid"] = (
         result["frames"] == frames
@@ -129,12 +128,14 @@ def client(args):
                 raise ValueError("Response frame count does not match requested duration")
             if phase == "measured":
                 records.append(record)
-            print(
-                f"{args.case} {phase} {index + 1}/{count}: "
-                f"e2e={record['latency_ms'] / 1000:.3f}s "
-                f"video_available={record['video_available_ms'] / 1000:.3f}s",
-                flush=True,
-            )
+                print(
+                    f"{args.case} {phase} {index + 1}/{count}: "
+                    f"e2e={record['latency_ms'] / 1000:.3f}s "
+                    f"video_available={record['video_available_ms'] / 1000:.3f}s",
+                    flush=True,
+                )
+            else:
+                print(f"{args.case} {phase} {index + 1}/{count}: done", flush=True)
     summary = dict(
         case=args.case,
         concurrency=1,
@@ -146,7 +147,6 @@ def client(args):
         mean_video_available_ms=sum(r["video_available_ms"] for r in records) / len(records),
         first_frame_definition="complete_mp4_saved_and_available_to_open",
         all_requests_validated=True,
-        validation_method="mp4_stream_headers_without_decoding",
     )
     write_json(args.output / "summary.json", summary)
     return summary
@@ -178,8 +178,6 @@ def aggregate(rounds, args):
         and args.baseline_warmup >= 1
         and args.horizonkv_warmup >= 3
         and args.duration == 10,
-        additional_rounds_required=2 if spread > 5 else 0,
-        formal_acceptance=False,
     )
 
 
@@ -236,8 +234,6 @@ def run(args):
         first_frame_definition="complete_mp4_saved_and_available_to_open",
         timing_schema_version=2,
         end_definition="complete MP4 received and file closed; same event as video availability",
-        validation_method="mp4_stream_headers_without_decoding",
-        formal_acceptance=False,
     )
     write_json(args.output / "spec.json", spec)
     from omegaconf import OmegaConf

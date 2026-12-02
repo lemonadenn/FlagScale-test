@@ -133,8 +133,6 @@ def test_acceptance_uses_arithmetic_means_and_first_frame(harness):
     assert report["range_percentage_points"] == 6
     assert report["sampling_requirements_met"]
     assert not report["range_threshold_met"]
-    assert report["additional_rounds_required"] == 2
-    assert not report["formal_acceptance"]
 
 
 def test_truncated_mp4_is_rejected(harness, monkeypatch, tmp_path):

@@ -3,6 +3,44 @@
 本文统一说明第三方方案 `horizonkv_test.docx` 的三个用例。环境和权重准备见
 [HorizonKV 示例说明](../README.md)。以下命令均从 FlagScale 仓库根目录执行。
 
+## Wan/Krea 14B 的 60 秒直接生成测速与 overlap profile
+
+`run_efficiency_comparison.sh` 原有的 HTTP/完整 MP4 口径保持不变（默认 10 秒）。
+若只测模型生成、避免 MP4 编码和 HTTP 传输，可运行 `direct_60s.py`：
+
+```bash
+RUN=benchmarks/horizonkv_60s/my_run
+.venvs/horizonkv-worker/bin/python -u examples/horizonkv/tests/direct_60s.py \
+  --case ar_diffusion_baseline --gpu 0 --duration 60 --profile-baseline-vae \
+  --output "$RUN/baseline"
+.venvs/horizonkv-worker/bin/python -u examples/horizonkv/tests/direct_60s.py \
+  --case horizonkv --gpu 1 --duration 60 --profile-overlap --output "$RUN/horizonkv"
+```
+
+脚本复用原 HTTP 用例的模型配置、prompt、seed=42、分辨率 832×480 和 5 步采样，
+先预热一个 3-latent-frame 块，再计时 363 个 latent 帧（121 块），对应约 60 秒、24 fps。
+输出只返回 latent，不保存视频。**原生 AR+Diffusion 基线仍必须逐块 VAE 解码，
+并对边界帧 VAE 重编码；这是基线重建下一块上下文的必要步骤。** HorizonKV 的
+`output_type=latent` 则跳过 VAE。因此该模式的时间比包含基线必需的 VAE，
+不是两种方法都完全剔除 VAE 的纯 DiT 计时；对称的完整视频口径仍使用原 HTTP 测试。
+
+`--profile-baseline-vae` 在 VAE 调用边界同步 GPU，单独记录逐块 decode 和边界
+encode 的 wall time。`non_vae_request_seconds` 为实测请求时间减去这些 VAE 时间，
+`block_loop_minus_vae_seconds` 为生成块循环时间减去 VAE 时间。它们是保留原生
+上下文算法后的扣时估计，不等于实际跳过 VAE 的另一套推理算法；额外同步也可能
+影响运行时间。HorizonKV 的 `initialization_ms` 与 `diffusion_ms` 分别记录长序列
+KV 初始化和生成循环，可区分首次长度分配成本与生成期间性能。
+
+`result.json` 给出单次计时、latent 形状和运行时参数。
+`overlap_profile.json` 在最后 33 个 latent 帧（稳态 11 块）统计 OAE split 路径：
+CUDA 事件在计算流包围 hit 部分的稀疏 attention，在传输流包围缺失 KV 的批量 H2D。
+`split_h2d_hidden_percent` 是这些配对 H2D 时间区间被 hit attention 区间覆盖的比例。
+它仅统计成功 split 的 H2D，不代表非 split 路径或全部 KV 传输。
+`all_profiled_kv_h2d_hidden_by_paired_hit_attention_percent` 的分母还包括采样窗口内
+非 split 的 frame-plan H2D；分子仍只计同次 split 的 hit attention 对 H2D 的覆盖。
+这些指标是 CUDA event 包围的执行区间覆盖率，不是逐个 GPU kernel 的 Nsight
+时间线统计，也不包括 D2H、D2D 或控制元数据传输。
+
 | 用例 | 测试目标 | 运行入口 |
 | --- | --- | --- |
 | HZK_GN0001 | 正确性、视频完整性、KV 与稀疏注意力行为 | `run_correctness.sh` |
@@ -17,8 +55,9 @@
 `GET /health` 与 `POST /generate`；生成接口返回完整 MP4。
 
 两边固定相同的 DiT、T5、VAE 权重、分辨率和去噪 timesteps。默认输出为
-10 秒、832×480、24 fps、240 帧；使用 `http_throughput.py` 中的红狐狸草地
-prompt。正确性和延迟用例固定 seed=42；吞吐用例使用相同的 seed 序列。
+10 秒、832×480、24 fps、240 帧。正确性和延迟用例使用 `http_throughput.py`
+中的红狐狸草地 prompt，固定 seed=42；吞吐用例按请求编号循环使用该文件中固定的
+16 个 prompt，两套 pipeline 使用相同的 prompt 与 seed 序列。
 
 - 原生基线统一使用 **6 个历史 latent frames + 3 个当前 latent frames**，KV 总容量为 9。
 - 两边共用 **FP16 streaming VAE 解码器**，每 3 个 latent 解码一块，统一裁掉开头
@@ -129,6 +168,22 @@ benchmarks/correctness/<RUN_ID>/
 
 ## HZK_XL0001：客户端单请求延迟
 
+### 首个视频 chunk 的 TTFC
+
+`http_latency.py` 的首帧指标是在完整 MP4 收齐后才可用，不能表示流式生成的首个
+chunk。`run_ttfc_comparison.sh` 直接调用两条 pipeline，在相同 10 秒请求中记录：
+
+```bash
+RUN_ID=ttfc_001 HORIZONKV_GPU=0 \
+  bash examples/horizonkv/tests/run_ttfc_comparison.sh
+```
+
+默认每边预热 1 次、正式测量 3 次。`ttfc.py` 在首个 3-latent chunk 完成 5 次 DiT
+去噪后同步 CUDA，记录从请求开始到去噪完成的时间 `ttfc_ms`，终端显示为 `TTFC`。
+结果位于
+`benchmarks/horizonkv_ttfc/<RUN_ID>/comparison.json`，同时保留每边的
+`records.json` 和 `summary.json`。该测试不包含 MP4 编码、HTTP 传输或落盘时间。
+
 ### 运行
 
 按第三方方案的采样数量运行：
@@ -141,6 +196,7 @@ RUN_ID=xl0001 HORIZONKV_GPU=0 \
 默认按 baseline → HorizonKV 成对交替，共 3 轮；每次切换均释放旧模型并重新加载。
 每轮 baseline 预热 1 条、HorizonKV 预热 3 条，每边串行测 3 条正式请求。预热与模型
 加载不计入统计，启动超时 600 秒，请求超时 1800 秒，无自动重试，失败即停止。
+终端中预热请求仅显示完成进度，正式请求显示端到端耗时和视频可用耗时。
 
 如果需要两边各 **1 条预热 + 3 条正式请求，只做 1 轮**：
 
@@ -152,7 +208,7 @@ RUN_ID=latency_warm1_measure3 HORIZONKV_GPU=0 \
 
 `ROUNDS`、`MEASURE_RUNS`、`BASELINE_WARMUP_RUNS`、`HORIZONKV_WARMUP_RUNS` 和
 `DURATION_SECONDS` 也可调整运行规模。`DRY_RUN=1` 仅导出配置和规格，不加载模型。
-改变采样条件后，报告会如实标记是否满足完整方案。
+改变延迟用例的采样条件后，报告会如实标记是否满足完整方案。
 
 ### 首帧和端到端定义
 
@@ -194,7 +250,8 @@ CASE_ROOT=benchmarks/manual_latency/baseline PORT=18600 \
 
 每轮使用正式请求的算术均值，计算 `R_T = (1 - T_hzkv / T_base) × 100%`。
 每轮要求 R_T ≥ 10%，HorizonKV 平均首帧不高于 baseline；三轮 R_T 极差 ≤ 5 个
-百分点，以三轮算术平均值汇总。极差超标时标记需排查环境并追加 2 轮，保留原始数据。
+百分点，以三轮算术平均值汇总。极差超标时 `range_threshold_met=false`，
+需排查环境并追加 2 轮，保留原始数据。
 
 ```text
 benchmarks/http_latency/<RUN_ID>/
@@ -233,6 +290,9 @@ REQUESTS=32 ROUNDS=3 RUN_ID=xl0002 \
 预热持续发请求至少 60 秒，并等待在途请求结束。如果单条请求超过 60 秒，则
 完成一波 8 请求后开始正式计数。每轮 baseline 完成后释放所有副本，再加载 HorizonKV，
 两边副本数、输出规格、prompt、seed 序列、编码方式与 CPU 线程设置相同。
+预热和正式阶段均从第一个 prompt 开始，按请求编号循环使用固定的 16 个 prompt；
+32 个正式请求中每个 prompt 使用两次。`spec.json` 保存完整 prompt 列表，
+各阶段 `requests.jsonl` 保存每个请求的 `prompt_id`（1–16）、prompt 文本和 seed。
 
 计时包含推理、VAE、MP4 编码、HTTP 传输和客户端落盘，不含加载、预热和事后
 视频解码检查。吞吐客户端保留逐视频解码校验，不导出抽帧图片。
@@ -323,7 +383,9 @@ python examples/horizonkv/tests/quality_sampling.py client \
 
 ## 验收条件、历史记录与 Git 管理
 
-脚本保留 `formal_acceptance=false`。自动阈值通过不代表完成正式验收：还需确认
+延迟报告省略 `validation_method`、`additional_rounds_required` 和 `formal_acceptance`；
+吞吐报告省略 `sampling_requirements_met` 和 `formal_acceptance`，保留实测指标及阈值判定。
+自动阈值通过不代表完成正式验收：还需确认
 配置实现差异、正确性人工评审和用例中的历史重算措辞。正式性能现场还需记录
 镜像、权重哈希、GPU 时钟/功耗策略、NTP 和温度；脚本不自动锁频。
 

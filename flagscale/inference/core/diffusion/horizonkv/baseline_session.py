@@ -148,10 +148,14 @@ class GenerationSession:
     """
 
     @torch.inference_mode()
-    def __init__(self, params, *, models, frame_callback):
+    def __init__(self, params, *, models, frame_callback, chunk_callback=None):
         self.params = params
         self.models = models
         self.frame_callback = frame_callback
+        # Optional instrumentation hook used by the TTFC benchmark.  The
+        # callback is intentionally outside the normal frame callback so the
+        # production path remains unchanged when it is omitted.
+        self.chunk_callback = chunk_callback
         self.gpu = torch.cuda.current_device()
         self.block_idx = self.current_start_frame = self.total_frames_sent = 0
         self.num_blocks = params.num_blocks
@@ -355,6 +359,9 @@ class GenerationSession:
             self.current_start_frame : self.current_start_frame
             + models.pipeline.num_frame_per_block,
         ] = denoised_pred
+
+        if self.chunk_callback is not None:
+            self.chunk_callback("denoised", idx, denoised_pred)
 
         pixels, self.decode_vae_cache = models.vae_decoder(
             denoised_pred.half(), *self.decode_vae_cache
